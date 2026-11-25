@@ -19,7 +19,14 @@ connectDB();
 
 // Global Middleware
 app.use(helmet());
-app.use(cors({ origin: process.env.CLIENT_URL || 'http://localhost:3000', credentials: true }));
+app.use(cors({
+  origin: [
+    "http://localhost:3000",
+    "https://stay-shield-frontend.vercel.app",
+    process.env.CLIENT_URL
+  ].filter(Boolean),
+  credentials: true
+}));
 app.use(express.json());
 app.use(morgan('dev'));
 
@@ -65,5 +72,5 @@ cron.schedule('0 */2 * * *', async () => {
 
 const PORT = process.env.PORT || 5000;
 app.listen(PORT, () => {
-  console.log(`StayShield Backend running on http://localhost:${PORT}`);
+  console.log(`StayShield Backend running on port ${PORT}`);
 });
