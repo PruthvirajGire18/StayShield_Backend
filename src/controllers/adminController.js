@@ -2,6 +2,7 @@ const User = require('../models/User.model');
 const Property = require('../models/Property.model');
 const { Policy } = require('../models/Policy.model');
 const Claim = require('../models/Claim.model');
+const iCalSyncService = require('../services/iCalSyncService');
 
 // @desc    Get platform-wide KPI stats & all users (Super Admin)
 // @route   GET /api/v1/admin/overview
@@ -46,6 +47,10 @@ const updateUserRole = async (req, res) => {
       return res.status(400).json({ success: false, message: 'Invalid role' });
     }
 
+    if (req.params.id === req.user._id.toString() && role !== 'super_admin') {
+      return res.status(400).json({ success: false, message: 'Cannot downgrade your own super_admin role' });
+    }
+
     const user = await User.findByIdAndUpdate(
       req.params.id,
       { role },
@@ -66,4 +71,78 @@ const updateUserRole = async (req, res) => {
   }
 };
 
-module.exports = { getAdminOverview, updateUserRole };
+// @desc    Get all properties with host details
+// @route   GET /api/v1/admin/properties
+const getAllProperties = async (req, res) => {
+  try {
+    const properties = await Property.find()
+      .populate('hostId', 'fullName email')
+      .select('-calendarFeeds.icalUrlEncrypted')
+      .sort({ createdAt: -1 });
+
+    return res.status(200).json({ success: true, data: properties });
+  } catch (error) {
+    return res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+// @desc    Update property status or trigger manual iCal sync
+// @route   PATCH /api/v1/admin/properties/:id
+const manageProperty = async (req, res) => {
+  try {
+    const { status, triggerSync } = req.body;
+    const validStatuses = ['Draft', 'Active_Monitoring', 'Paused', 'Archived'];
+
+    const property = await Property.findById(req.params.id);
+    if (!property) {
+      return res.status(404).json({ success: false, message: 'Property not found' });
+    }
+
+    if (status) {
+      if (!validStatuses.includes(status)) {
+        return res.status(400).json({ success: false, message: 'Invalid property status' });
+      }
+      property.status = status;
+      await property.save();
+    }
+
+    if (triggerSync) {
+      await iCalSyncService.syncProperty(property._id);
+    }
+
+    const updated = await Property.findById(property._id)
+      .populate('hostId', 'fullName email')
+      .select('-calendarFeeds.icalUrlEncrypted');
+
+    return res.status(200).json({
+      success: true,
+      message: triggerSync ? 'iCal sync triggered' : `Property status updated to ${status}`,
+      data: updated,
+    });
+  } catch (error) {
+    return res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+// @desc    Get all policies across platform
+// @route   GET /api/v1/admin/policies
+const getAllPolicies = async (req, res) => {
+  try {
+    const policies = await Policy.find()
+      .populate('propertyId', 'title propertyType')
+      .populate('hostId', 'fullName email')
+      .sort({ createdAt: -1 });
+
+    return res.status(200).json({ success: true, data: policies });
+  } catch (error) {
+    return res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+module.exports = {
+  getAdminOverview,
+  updateUserRole,
+  getAllProperties,
+  manageProperty,
+  getAllPolicies,
+};
