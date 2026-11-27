@@ -1,4 +1,5 @@
 const Claim = require('../models/Claim.model');
+const { logAdminAction } = require('../utils/auditLogger');
 const { Policy } = require('../models/Policy.model');
 
 // @desc    Submit a new damage claim (Host)
@@ -36,7 +37,6 @@ const createClaim = async (req, res) => {
 
     const totalClaimedAmount = damagedItems.reduce((sum, item) => sum + Number(item.estimatedCost || 0), 0);
     const claimNumber = `CLM-${new Date().getUTCFullYear()}-${Math.floor(10000 + Math.random() * 90000)}`;
-
     const claim = await Claim.create({
       claimNumber,
       policyId: policy._id,
@@ -127,6 +127,16 @@ const adjudicateClaim = async (req, res) => {
     claim.reviewedAt = new Date();
 
     await claim.save();
+
+    await logAdminAction({
+      actor: req.user,
+      action: status === 'Approved' ? 'CLAIM_APPROVED' : status === 'Rejected' ? 'CLAIM_REJECTED' : 'CLAIM_UPDATED',
+      targetType: 'Claim',
+      targetId: claim._id,
+      targetLabel: claim.claimNumber,
+      details: `Claim adjudication status: ${status}`,
+      metadata: { status, approvedPayoutAmount: claim.approvedPayoutAmount, adjusterNotes },
+    });
 
     return res.status(200).json({
       success: true,

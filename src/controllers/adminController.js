@@ -1,8 +1,11 @@
+const AuditLog = require('../models/AuditLog');
+const { logAdminAction } = require('../utils/auditLogger');
 const User = require('../models/User.model');
 const Property = require('../models/Property.model');
 const { Policy } = require('../models/Policy.model');
 const Claim = require('../models/Claim.model');
 const iCalSyncService = require('../services/iCalSyncService');
+
 
 // @desc    Get platform-wide KPI stats & all users (Super Admin)
 // @route   GET /api/v1/admin/overview
@@ -61,6 +64,16 @@ const updateUserRole = async (req, res) => {
       return res.status(404).json({ success: false, message: 'User not found' });
     }
 
+    await logAdminAction({
+      actor: req.user,
+      action: 'USER_ROLE_UPDATED',
+      targetType: 'User',
+      targetId: user._id,
+      targetLabel: user.email,
+      details: `Changed role of ${user.fullName} to ${role}`,
+      metadata: { role },
+    });
+
     return res.status(200).json({
       success: true,
       message: `${user.fullName} is now ${role}`,
@@ -110,6 +123,30 @@ const manageProperty = async (req, res) => {
       await iCalSyncService.syncProperty(property._id);
     }
 
+    if (status) {
+      await logAdminAction({
+        actor: req.user,
+        action: 'PROPERTY_STATUS_UPDATED',
+        targetType: 'Property',
+        targetId: property._id,
+        targetLabel: property.title,
+        details: `Property status changed to ${status}`,
+        metadata: { status },
+      });
+    }
+
+    if (triggerSync) {
+      await logAdminAction({
+        actor: req.user,
+        action: 'PROPERTY_ICAL_SYNCED',
+        targetType: 'Property',
+        targetId: property._id,
+        targetLabel: property.title,
+        details: 'Manual iCal sync triggered',
+        metadata: { status: property.status },
+      });
+    }
+
     const updated = await Property.findById(property._id)
       .populate('hostId', 'fullName email')
       .select('-calendarFeeds.icalUrlEncrypted');
@@ -139,8 +176,29 @@ const getAllPolicies = async (req, res) => {
   }
 };
 
+// @desc    Get the latest admin audit log entries
+// @route   GET /api/v1/admin/audit-logs
+const getAuditLogs = async (req, res) => {
+  try {
+    const entries = await AuditLog.find()
+      .sort({ createdAt: -1 })
+      .limit(100)
+      .populate('actorId', 'fullName email role');
+    const auditLogs = entries.map((entry) => {
+      const log = entry.toObject();
+      if (log.actorId) log.actorId.name = log.actorId.fullName;
+      return log;
+    });
+
+    return res.status(200).json({ success: true, count: auditLogs.length, data: auditLogs });
+  } catch (error) {
+    return res.status(500).json({ success: false, message: error.message });
+  }
+};
+
 module.exports = {
   getAdminOverview,
+  getAuditLogs,
   updateUserRole,
   getAllProperties,
   manageProperty,
