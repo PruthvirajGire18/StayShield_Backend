@@ -1,7 +1,7 @@
 const TIER_CONFIG = {
-  Essential: { baseRate: 5, coverageLimit: 2500, liabilityLimit: 0, deductible: 100 },
-  Standard: { baseRate: 9, coverageLimit: 10000, liabilityLimit: 0, deductible: 0 },
-  Premier: { baseRate: 14, coverageLimit: 25000, liabilityLimit: 500000, deductible: 0 },
+  Essential: { baseRate: 400, coverageLimit: 400000, liabilityLimit: 0, deductible: 8000 },
+  Standard: { baseRate: 750, coverageLimit: 800000, liabilityLimit: 0, deductible: 0 },
+  Premier: { baseRate: 1150, coverageLimit: 2000000, liabilityLimit: 500000, deductible: 0 },
 };
 
 function calculatePolicyPricing(property, totalNights) {
@@ -22,8 +22,8 @@ function calculatePolicyPricing(property, totalNights) {
 
   // 3. Asset Valuation Multiplier
   let valuationMultiplier = 1.0;
-  if (property.estimatedContentsValue > 50000) valuationMultiplier = 1.2;
-  else if (property.estimatedContentsValue > 15000) valuationMultiplier = 1.1;
+  if (property.estimatedContentsValue > 2000000) valuationMultiplier = 1.25;
+  else if (property.estimatedContentsValue > 800000) valuationMultiplier = 1.1;
 
   const multiplier = Number((propMultiplier * durationMultiplier * valuationMultiplier).toFixed(3));
   const effectiveNightlyRate = Number((tier.baseRate * multiplier).toFixed(2));

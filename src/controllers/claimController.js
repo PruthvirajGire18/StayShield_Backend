@@ -1,6 +1,7 @@
 const Claim = require('../models/Claim.model');
 const { logAdminAction } = require('../utils/auditLogger');
 const { Policy } = require('../models/Policy.model');
+const Transaction = require('../models/Transaction.model');
 
 // @desc    Submit a new damage claim (Host)
 // @route   POST /api/v1/claims
@@ -127,6 +128,26 @@ const adjudicateClaim = async (req, res) => {
     claim.reviewedAt = new Date();
 
     await claim.save();
+
+    if (status === 'Approved' && claim.approvedPayoutAmount > 0) {
+      const existingPayout = await Transaction.exists({ claimId: claim._id, type: 'PAYOUT' });
+      if (!existingPayout) {
+        try {
+          await Transaction.create({
+            hostId: claim.hostId,
+            policyId: claim.policyId._id || claim.policyId,
+            claimId: claim._id,
+            type: 'PAYOUT',
+            amount: claim.approvedPayoutAmount,
+            currency: 'INR',
+            status: 'Success',
+            description: `Approved claim payout for ${claim.claimNumber}`,
+          });
+        } catch (error) {
+          if (error.code !== 11000) throw error;
+        }
+      }
+    }
 
     await logAdminAction({
       actor: req.user,

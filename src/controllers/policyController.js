@@ -88,33 +88,6 @@ const getCalendarTimeline = async (req, res) => {
   }
 };
 
-// @desc    Activate a Scheduled policy (simulates T-24h charge & activates coverage)
-// @route   POST /api/v1/policies/:id/activate
-const activatePolicy = async (req, res) => {
-  try {
-    const policy = await Policy.findOne({ _id: req.params.id, hostId: req.user._id });
-    if (!policy) {
-      return res.status(404).json({ success: false, message: 'Policy not found' });
-    }
-
-    if (policy.status === 'Active') {
-      return res.status(400).json({ success: false, message: 'Policy is already active' });
-    }
-
-    policy.status = 'Active';
-    policy.activatedAt = new Date();
-    await policy.save();
-
-    return res.status(200).json({
-      success: true,
-      message: 'Policy activated and coverage certificate issued',
-      data: policy,
-    });
-  } catch (error) {
-    return res.status(500).json({ success: false, message: error.message });
-  }
-};
-
 // @desc    Generate and stream PDF Certificate of Coverage
 // @route   GET /api/v1/policies/:id/certificate
 const downloadCertificate = async (req, res) => {
@@ -163,10 +136,14 @@ const downloadCertificate = async (req, res) => {
     doc.text(`Check-Out Date: ${new Date(policy.checkOutDate).toDateString()} (11:00 Local)`, 50, 325);
     doc.text(`Total Covered Nights: ${policy.totalNights} Nights`, 50, 343);
     doc.text(`Coverage Tier: ${policy.coverageTier}`, 50, 361);
-    doc.text(`Maximum Property Damage Limit: $${policy.coverageLimit.toLocaleString()}`, 50, 379);
-    doc.text(`Guest Bodily Injury Liability: $${policy.liabilityLimit.toLocaleString()}`, 50, 397);
-    doc.text(`Per-Claim Deductible: $${policy.deductibleAmount}`, 50, 415);
-    doc.font('Helvetica-Bold').fillColor('#0F172A').text(`Total Paid Premium: $${policy.totalPremium}`, 50, 440);
+    doc.text(`Maximum Property Damage Limit: Rs. ${policy.coverageLimit.toLocaleString('en-IN')}`, 50, 379);
+    doc.text(`Guest Bodily Injury Liability: Rs. ${policy.liabilityLimit.toLocaleString('en-IN')}`, 50, 397);
+    doc.text(`Per-Claim Deductible: Rs. ${policy.deductibleAmount.toLocaleString('en-IN')}`, 50, 415);
+    doc.font('Helvetica-Bold').fillColor('#0F172A').text(
+      `Total Paid Premium: Rs. ${policy.totalPremium.toLocaleString('en-IN')}`,
+      50,
+      440
+    );
 
     // Footer Attestation
     doc.moveTo(50, 480).lineTo(562, 480).strokeColor('#CBD5E1').stroke();
@@ -187,6 +164,5 @@ module.exports = {
   getPolicies,
   getPolicyById,
   getCalendarTimeline,
-  activatePolicy,
   downloadCertificate,
 };

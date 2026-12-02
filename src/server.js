@@ -11,6 +11,7 @@ const policyRoutes = require('./routes/policyRoutes');
 const claimRoutes = require('./routes/claimRoutes');
 const adminRoutes = require('./routes/adminRoutes');
 const uploadRoutes = require('./routes/uploadRoutes');
+const billingRoutes = require('./routes/billingRoutes');
 const { startStayShieldCron } = require('./jobs/stayShieldCron');
 
 const app = express();
@@ -40,6 +41,7 @@ app.use('/api/v1/policies', policyRoutes);
 app.use('/api/v1/claims', claimRoutes);
 app.use('/api/v1/admin', adminRoutes);
 app.use('/api/v1/upload', uploadRoutes);
+app.use('/api/v1/billing', billingRoutes);
 
 // 404 Handler
 app.use((req, res) => {

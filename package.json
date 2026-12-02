@@ -23,7 +23,8 @@
     "multer": "^2.5.0",
     "node-cron": "^4.6.0",
     "node-ical": "^0.27.6",
-    "pdfkit": "^0.21.0"
+    "pdfkit": "^0.21.0",
+    "razorpay": "^2.9.8"
   },
   "devDependencies": {
     "nodemon": "^3.1.14"

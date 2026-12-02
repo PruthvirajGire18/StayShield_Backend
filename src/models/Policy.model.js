@@ -42,7 +42,7 @@ const PolicySchema = new mongoose.Schema(
     multiplierApplied: { type: Number, default: 1.0 },
     effectiveNightlyRate: { type: Number, required: true },
     totalPremium: { type: Number, required: true },
-    currency: { type: String, default: 'USD', uppercase: true },
+    currency: { type: String, default: 'INR', uppercase: true },
     status: {
       type: String,
       enum: ['Scheduled', 'Payment_Failed', 'Active', 'Completed', 'Void', 'Lapsed_Unpaid', 'Canceled_Refunded'],

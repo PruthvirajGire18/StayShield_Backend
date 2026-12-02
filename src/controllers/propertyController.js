@@ -104,9 +104,7 @@ const updateProperty = async (req, res) => {
       }
     });
 
-    if (req.body.coverageTier && TIER_CONFIG[req.body.coverageTier]) {
-      property.baseNightlyRate = TIER_CONFIG[req.body.coverageTier].baseRate;
-    }
+    property.baseNightlyRate = TIER_CONFIG[property.coverageTier].baseRate;
 
     await property.save();
 

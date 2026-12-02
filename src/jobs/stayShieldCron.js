@@ -1,15 +1,18 @@
 const cron = require('node-cron');
 const Property = require('../models/Property.model');
 const { Policy } = require('../models/Policy.model');
+const Transaction = require('../models/Transaction.model');
 const iCalSyncService = require('../services/iCalSyncService');
 
 const runPolicyLifecycleTransitions = async () => {
   const now = new Date();
 
   // 1. Scheduled -> Active (checkInDate aa gayi hai, checkOutDate abhi baki hai)
+  const paidPolicyIds = await Transaction.distinct('policyId', { type: 'CHARGE', status: 'Success' });
   const activated = await Policy.updateMany(
     {
       status: 'Scheduled',
+      _id: { $in: paidPolicyIds },
       checkInDate: { $lte: now },
       checkOutDate: { $gt: now },
     },
