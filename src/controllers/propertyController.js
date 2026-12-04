@@ -6,6 +6,55 @@ const { encryptUrl } = require('../utils/crypto');
 const Transaction = require('../models/Transaction.model');
 const iCalSyncService = require('../services/iCalSyncService');
 
+const validatePropertyInput = (body, { creating = false } = {}) => {
+  if (creating) {
+    const bedrooms = body.bedrooms === '' || body.bedrooms == null ? NaN : Number(body.bedrooms);
+    const bathrooms = body.bathrooms === '' || body.bathrooms == null ? NaN : Number(body.bathrooms);
+    const maxGuests = body.maxGuests === '' || body.maxGuests == null ? NaN : Number(body.maxGuests);
+    const contentsValue = body.estimatedContentsValue === '' || body.estimatedContentsValue == null
+      ? NaN
+      : Number(body.estimatedContentsValue);
+
+    if (!Number.isInteger(bedrooms) || bedrooms < 0 || bedrooms > 30) {
+      return 'Bedrooms must be an integer from 0 to 30';
+    }
+    if (!Number.isFinite(bathrooms) || bathrooms < 0.5) {
+      return 'Bathrooms must be at least 0.5';
+    }
+    if (!Number.isInteger(maxGuests) || maxGuests < 1) {
+      return 'Maximum guests must be an integer of at least 1';
+    }
+    if (!Number.isFinite(contentsValue) || contentsValue < 500) {
+      return 'Contents value must be at least INR 500';
+    }
+
+    const addressFields = ['streetAddress', 'city', 'state', 'postalCode', 'country'];
+    if (
+      !body.address ||
+      addressFields.some((field) => typeof body.address[field] !== 'string' || !body.address[field].trim())
+    ) {
+      return 'Complete property address is required';
+    }
+  }
+
+  if (body.highValueItems !== undefined) {
+    if (!Array.isArray(body.highValueItems)) {
+      return 'High-value items must be provided as a list';
+    }
+    const invalidItem = body.highValueItems.some((item) => {
+      const value = item?.estimatedValue === '' || item?.estimatedValue == null
+        ? NaN
+        : Number(item.estimatedValue);
+      return typeof item?.name !== 'string' || !item.name.trim() || !Number.isFinite(value) || value < 1;
+    });
+    if (invalidItem) {
+      return 'Each high-value item needs a name and an estimated value of at least INR 1';
+    }
+  }
+
+  return null;
+};
+
 // @desc    Create a new property
 // @route   POST /api/v1/properties
 const createProperty = async (req, res) => {
@@ -23,6 +72,11 @@ const createProperty = async (req, res) => {
       highValueItems,
       coverageTier,
     } = req.body;
+
+    const validationError = validatePropertyInput(req.body, { creating: true });
+    if (validationError) {
+      return res.status(400).json({ success: false, message: validationError });
+    }
 
     const selectedTier = coverageTier || 'Standard';
     const tierInfo = TIER_CONFIG[selectedTier] || TIER_CONFIG.Standard;
@@ -86,6 +140,11 @@ const updateProperty = async (req, res) => {
     const property = await Property.findOne({ _id: req.params.id, hostId: req.user._id });
     if (!property) {
       return res.status(404).json({ success: false, message: 'Property not found' });
+    }
+
+    const validationError = validatePropertyInput(req.body);
+    if (validationError) {
+      return res.status(400).json({ success: false, message: validationError });
     }
 
     if (

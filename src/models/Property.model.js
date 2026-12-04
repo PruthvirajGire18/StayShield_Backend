@@ -35,7 +35,10 @@ const PropertySchema = new mongoose.Schema(
     },
     timezone: { type: String, required: true, default: 'Asia/Kolkata' },
     estimatedContentsValue: { type: Number, required: true, min: 500 },
-    highValueItems: [{ name: String, estimatedValue: Number }],
+    highValueItems: [{
+      name: { type: String, trim: true },
+      estimatedValue: { type: Number, min: 1 },
+    }],
     coverageTier: { type: String, enum: ['Essential', 'Standard', 'Premier'], default: 'Standard' },
     baseNightlyRate: { type: Number, required: true, min: 1 },
     status: {
