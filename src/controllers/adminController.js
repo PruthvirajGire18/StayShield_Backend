@@ -115,6 +115,12 @@ const manageProperty = async (req, res) => {
       if (!validStatuses.includes(status)) {
         return res.status(400).json({ success: false, message: 'Invalid property status' });
       }
+      if (status === 'Active_Monitoring' && property.calendarFeeds.length === 0) {
+        return res.status(400).json({
+          success: false,
+          message: 'Connect a calendar feed before enabling monitoring',
+        });
+      }
       property.status = status;
       await property.save();
     }

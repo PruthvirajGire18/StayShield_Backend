@@ -2,6 +2,8 @@ const crypto = require('crypto');
 const Property = require('../models/Property.model');
 const { CalendarEvent, Policy } = require('../models/Policy.model');
 const { TIER_CONFIG, calculatePolicyPricing } = require('../services/pricingEngine');
+const { encryptUrl } = require('../utils/crypto');
+const Transaction = require('../models/Transaction.model');
 const iCalSyncService = require('../services/iCalSyncService');
 
 // @desc    Create a new property
@@ -18,6 +20,7 @@ const createProperty = async (req, res) => {
       address,
       timezone,
       estimatedContentsValue,
+      highValueItems,
       coverageTier,
     } = req.body;
 
@@ -35,6 +38,7 @@ const createProperty = async (req, res) => {
       address,
       timezone: timezone || 'Asia/Kolkata',
       estimatedContentsValue,
+      highValueItems,
       coverageTier: selectedTier,
       baseNightlyRate: tierInfo.baseRate,
       status: 'Draft',
@@ -84,6 +88,17 @@ const updateProperty = async (req, res) => {
       return res.status(404).json({ success: false, message: 'Property not found' });
     }
 
+    if (
+      req.body.status === 'Active_Monitoring' &&
+      property.status !== 'Active_Monitoring' &&
+      property.calendarFeeds.length === 0
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: 'Connect a calendar feed before enabling monitoring',
+      });
+    }
+
     const allowedUpdates = [
       'title',
       'propertyType',
@@ -94,9 +109,29 @@ const updateProperty = async (req, res) => {
       'address',
       'timezone',
       'estimatedContentsValue',
+      'highValueItems',
       'coverageTier',
       'status',
     ];
+
+    const pricingFields = ['propertyType', 'hasPoolOrJacuzzi', 'estimatedContentsValue', 'coverageTier'];
+    const pricingChanged = pricingFields.some(
+      (field) => req.body[field] !== undefined && req.body[field] !== property[field]
+    );
+    if (pricingChanged) {
+      const scheduledPolicies = await Policy.find({ propertyId: property._id, status: 'Scheduled' }).select('_id');
+      const pendingPayment = await Transaction.exists({
+        policyId: { $in: scheduledPolicies.map((policy) => policy._id) },
+        type: 'CHARGE',
+        status: 'Pending',
+      });
+      if (pendingPayment) {
+        return res.status(409).json({
+          success: false,
+          message: 'A scheduled policy has an outstanding payment. Complete or close that checkout before changing pricing.',
+        });
+      }
+    }
 
     allowedUpdates.forEach((field) => {
       if (req.body[field] !== undefined) {
@@ -134,8 +169,18 @@ const updateProperty = async (req, res) => {
 const addCalendarFeed = async (req, res) => {
   try {
     const { platform, icalUrl } = req.body;
-    if (!icalUrl) {
+    if (typeof icalUrl !== 'string' || !icalUrl.trim()) {
       return res.status(400).json({ success: false, message: 'iCal (.ics) URL is required' });
+    }
+    const normalizedUrl = icalUrl.trim();
+    let parsedUrl;
+    try {
+      parsedUrl = new URL(normalizedUrl);
+    } catch (error) {
+      return res.status(400).json({ success: false, message: 'Enter a valid calendar URL' });
+    }
+    if (!['http:', 'https:'].includes(parsedUrl.protocol)) {
+      return res.status(400).json({ success: false, message: 'Calendar URLs must use HTTP or HTTPS' });
     }
 
     const property = await Property.findOne({ _id: req.params.id, hostId: req.user._id });
@@ -143,7 +188,7 @@ const addCalendarFeed = async (req, res) => {
       return res.status(404).json({ success: false, message: 'Property not found' });
     }
 
-    const icalUrlHash = crypto.createHash('sha256').update(icalUrl.trim()).digest('hex');
+    const icalUrlHash = crypto.createHash('sha256').update(normalizedUrl).digest('hex');
     const duplicateFeed = property.calendarFeeds.find((f) => f.icalUrlHash === icalUrlHash);
     if (duplicateFeed) {
       return res.status(409).json({ success: false, message: 'This calendar URL is already connected' });
@@ -151,10 +196,11 @@ const addCalendarFeed = async (req, res) => {
 
     property.calendarFeeds.push({
       platform: platform || 'Airbnb',
-      icalUrlEncrypted: icalUrl.trim(),
+      icalUrlEncrypted: encryptUrl(normalizedUrl),
       icalUrlHash,
       syncStatus: 'Healthy',
     });
+    const feedId = property.calendarFeeds[property.calendarFeeds.length - 1]._id;
 
     property.status = 'Active_Monitoring';
     await property.save();
@@ -163,6 +209,7 @@ const addCalendarFeed = async (req, res) => {
     await iCalSyncService.syncProperty(property._id);
 
     const updatedProperty = await Property.findById(property._id);
+    const syncedFeed = updatedProperty.calendarFeeds.id(feedId);
     const policiesScheduled = await Policy.countDocuments({ propertyId: property._id, status: 'Scheduled' });
     const ownerBlocksIgnored = await CalendarEvent.countDocuments({
       propertyId: property._id,
@@ -171,10 +218,17 @@ const addCalendarFeed = async (req, res) => {
 
     return res.status(201).json({
       success: true,
-      message: 'Calendar feed connected and synced successfully',
+      message: syncedFeed.syncStatus === 'Healthy'
+        ? 'Calendar feed connected and synced successfully'
+        : 'Calendar feed connected, but the latest sync failed',
       data: {
         property: updatedProperty,
-        syncSummary: { policiesScheduled, ownerBlocksIgnored },
+        syncSummary: {
+          policiesScheduled,
+          ownerBlocksIgnored,
+          syncStatus: syncedFeed.syncStatus,
+          syncError: syncedFeed.lastErrorMessage,
+        },
       },
     });
   } catch (error) {
@@ -189,6 +243,10 @@ const syncPropertyNow = async (req, res) => {
     const property = await Property.findOne({ _id: req.params.id, hostId: req.user._id });
     if (!property) {
       return res.status(404).json({ success: false, message: 'Property not found' });
+    }
+
+    if (property.calendarFeeds.length === 0) {
+      return res.status(400).json({ success: false, message: 'Connect a calendar feed before enabling monitoring' });
     }
 
     await iCalSyncService.syncProperty(property._id);

@@ -147,7 +147,7 @@ class ICalSyncService {
         coverageLimit: pricing.coverageLimit,
         liabilityLimit: pricing.liabilityLimit,
         deductibleAmount: pricing.deductibleAmount,
-        baseRateSnapshot: property.baseNightlyRate,
+        baseRateSnapshot: pricing.baseRate,
         multiplierApplied: pricing.multiplier,
         effectiveNightlyRate: pricing.effectiveNightlyRate,
         totalPremium: pricing.totalPremium,

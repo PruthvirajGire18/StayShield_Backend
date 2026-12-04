@@ -18,7 +18,7 @@ const ClaimSchema = new mongoose.Schema(
     propertyId: { type: mongoose.Schema.Types.ObjectId, ref: 'Property', required: true },
     hostId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true, index: true },
     incidentDate: { type: Date, required: true },
-    description: { type: String, required: true, minlength: 10 },
+    description: { type: String, required: true, trim: true, minlength: 10 },
     guestReservationCode: { type: String, trim: true },
     damagedItems: [DamagedItemSubSchema],
     totalClaimedAmount: { type: Number, required: true, min: 1 },

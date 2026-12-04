@@ -3,6 +3,25 @@ const { logAdminAction } = require('../utils/auditLogger');
 const { Policy } = require('../models/Policy.model');
 const Transaction = require('../models/Transaction.model');
 
+const ensurePayoutTransaction = async (claim) => {
+  if (claim.approvedPayoutAmount <= 0) return;
+
+  try {
+    await Transaction.create({
+      hostId: claim.hostId,
+      policyId: claim.policyId._id || claim.policyId,
+      claimId: claim._id,
+      type: 'PAYOUT',
+      amount: claim.approvedPayoutAmount,
+      currency: 'INR',
+      status: 'Success',
+      description: `Approved claim payout for ${claim.claimNumber}`,
+    });
+  } catch (error) {
+    if (error.code !== 11000) throw error;
+  }
+};
+
 // @desc    Submit a new damage claim (Host)
 // @route   POST /api/v1/claims
 const createClaim = async (req, res) => {
@@ -36,7 +55,38 @@ const createClaim = async (req, res) => {
       });
     }
 
+    if (!Array.isArray(damagedItems) || damagedItems.length === 0) {
+      return res.status(400).json({ success: false, message: 'Add at least one damaged item' });
+    }
+
+    const incident = new Date(incidentDate);
+    if (Number.isNaN(incident.getTime())) {
+      return res.status(400).json({ success: false, message: 'Enter a valid incident date' });
+    }
+    const incidentDay = Date.UTC(incident.getUTCFullYear(), incident.getUTCMonth(), incident.getUTCDate());
+    const checkInDay = Date.UTC(
+      policy.checkInDate.getUTCFullYear(),
+      policy.checkInDate.getUTCMonth(),
+      policy.checkInDate.getUTCDate()
+    );
+    const checkOutDay = Date.UTC(
+      policy.checkOutDate.getUTCFullYear(),
+      policy.checkOutDate.getUTCMonth(),
+      policy.checkOutDate.getUTCDate()
+    );
+    if (incidentDay < checkInDay || incidentDay > checkOutDay || incidentDay > Date.now()) {
+      return res.status(400).json({ success: false, message: 'Incident date must fall within the insured stay' });
+    }
+
+    const claimDeadline = new Date(policy.coverageEndsAt || policy.checkOutDate).getTime() + 72 * 60 * 60 * 1000;
+    if (Date.now() > claimDeadline) {
+      return res.status(400).json({ success: false, message: 'Claims must be submitted within 72 hours after check-out' });
+    }
+
     const totalClaimedAmount = damagedItems.reduce((sum, item) => sum + Number(item.estimatedCost || 0), 0);
+    if (!Number.isFinite(totalClaimedAmount) || totalClaimedAmount <= 0) {
+      return res.status(400).json({ success: false, message: 'Enter a valid repair estimate for each damaged item' });
+    }
     const claimNumber = `CLM-${new Date().getUTCFullYear()}-${Math.floor(10000 + Math.random() * 90000)}`;
     const claim = await Claim.create({
       claimNumber,
@@ -44,7 +94,7 @@ const createClaim = async (req, res) => {
       propertyId: policy.propertyId,
       hostId: req.user._id,
       incidentDate,
-      description,
+      description: description.trim(),
       guestReservationCode,
       damagedItems,
       totalClaimedAmount,
@@ -100,7 +150,7 @@ const adjudicateClaim = async (req, res) => {
   try {
     const { status, approvedGrossAmount, adjusterNotes } = req.body;
 
-    if (!['Under_Review', 'Approved', 'Rejected', 'Paid'].includes(status)) {
+    if (!['Under_Review', 'Approved', 'Rejected'].includes(status)) {
       return res.status(400).json({ success: false, message: 'Invalid adjudication status' });
     }
 
@@ -109,13 +159,37 @@ const adjudicateClaim = async (req, res) => {
       return res.status(404).json({ success: false, message: 'Claim not found' });
     }
 
-    if (status === 'Approved' || status === 'Paid') {
+    if (['Approved', 'Rejected', 'Paid'].includes(claim.status)) {
+      if (claim.status === 'Approved') {
+        await ensurePayoutTransaction(claim);
+      }
+      return res.status(409).json({ success: false, message: `Claim has already been ${claim.status.toLowerCase()}` });
+    }
+
+    if (status === 'Approved') {
       const gross = Number(approvedGrossAmount ?? claim.totalClaimedAmount);
+      if (!Number.isFinite(gross) || gross < 0 || gross > claim.totalClaimedAmount) {
+        return res.status(400).json({
+          success: false,
+          message: `Approved gross amount must be between 0 and ${claim.totalClaimedAmount}`,
+        });
+      }
       const deductible = claim.policyId?.deductibleAmount || 0;
       const cap = claim.policyId?.coverageLimit || gross;
+      const previousPayouts = await Transaction.aggregate([
+        {
+          $match: {
+            policyId: claim.policyId._id || claim.policyId,
+            type: 'PAYOUT',
+            status: 'Success',
+          },
+        },
+        { $group: { _id: null, total: { $sum: '$amount' } } },
+      ]);
+      const remainingCoverage = Math.max(0, cap - (previousPayouts[0]?.total || 0));
 
-      // Net Payout = Min(Gross Approved - Deductible, Policy Coverage Cap)
-      const netPayout = Math.max(0, Math.min(gross - deductible, cap));
+      // The policy coverage limit is cumulative across all approved payouts.
+      const netPayout = Math.max(0, Math.min(gross - deductible, remainingCoverage));
       claim.deductibleApplied = deductible;
       claim.approvedPayoutAmount = Number(netPayout.toFixed(2));
     } else if (status === 'Rejected') {
@@ -130,23 +204,7 @@ const adjudicateClaim = async (req, res) => {
     await claim.save();
 
     if (status === 'Approved' && claim.approvedPayoutAmount > 0) {
-      const existingPayout = await Transaction.exists({ claimId: claim._id, type: 'PAYOUT' });
-      if (!existingPayout) {
-        try {
-          await Transaction.create({
-            hostId: claim.hostId,
-            policyId: claim.policyId._id || claim.policyId,
-            claimId: claim._id,
-            type: 'PAYOUT',
-            amount: claim.approvedPayoutAmount,
-            currency: 'INR',
-            status: 'Success',
-            description: `Approved claim payout for ${claim.claimNumber}`,
-          });
-        } catch (error) {
-          if (error.code !== 11000) throw error;
-        }
-      }
+      await ensurePayoutTransaction(claim);
     }
 
     await logAdminAction({

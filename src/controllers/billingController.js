@@ -137,16 +137,37 @@ const verifyPayment = async (req, res) => {
       return res.status(404).json({ success: false, message: 'Policy not found' });
     }
 
+    const razorpay = getRazorpayClient();
+    const expectedAmount = Math.round(transaction.amount * 100);
+    let payment = await razorpay.payments.fetch(paymentId);
+    if (payment.order_id !== orderId || payment.currency !== 'INR') {
+      return res.status(400).json({ success: false, message: 'Razorpay payment does not match this order' });
+    }
+    if (payment.amount !== expectedAmount) {
+      return res.status(400).json({ success: false, message: 'Razorpay payment amount does not match the policy premium' });
+    }
+    if (payment.status === 'authorized') {
+      payment = await razorpay.payments.capture(paymentId, expectedAmount, 'INR');
+    }
+    if (payment.status !== 'captured') {
+      return res.status(409).json({ success: false, message: 'Razorpay payment could not be captured' });
+    }
+
     if (transaction.status === 'Pending') {
+      if (policy.status !== 'Scheduled') {
+        return res.status(409).json({ success: false, message: 'This policy is no longer available for activation' });
+      }
       transaction.status = 'Success';
       transaction.razorpayPaymentId = paymentId;
       transaction.razorpaySignature = signature;
       await transaction.save();
     }
 
-    policy.status = 'Active';
-    policy.activatedAt = new Date();
-    await policy.save();
+    if (policy.status === 'Scheduled') {
+      policy.status = 'Active';
+      policy.activatedAt = new Date();
+      await policy.save();
+    }
 
     return res.status(200).json({
       success: true,
@@ -163,7 +184,14 @@ const getTransactions = async (req, res) => {
     const transactions = await Transaction.find({ hostId: req.user._id })
       .populate('policyId', 'policyNumber')
       .sort({ createdAt: -1 });
-    return res.status(200).json({ success: true, count: transactions.length, data: transactions });
+    return res.status(200).json({
+      success: true,
+      count: transactions.length,
+      gatewayStatus: process.env.RAZORPAY_KEY_ID && process.env.RAZORPAY_KEY_SECRET
+        ? 'Configured'
+        : 'Unavailable',
+      data: transactions,
+    });
   } catch (error) {
     return res.status(500).json({ success: false, message: error.message });
   }

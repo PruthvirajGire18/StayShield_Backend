@@ -22,11 +22,13 @@ function encryptUrl(plainUrl) {
 }
 
 function decryptUrl(cipherPayload) {
-  // Backward compatibility if an unencrypted URL was stored during early testing
-  if (!cipherPayload.includes(':')) return cipherPayload;
-
   const parts = cipherPayload.split(':');
-  if (parts.length !== 3) return cipherPayload;
+  const isEncryptedPayload =
+    parts.length === 3 &&
+    /^[0-9a-f]{24}$/i.test(parts[0]) &&
+    /^[0-9a-f]{32}$/i.test(parts[1]) &&
+    /^[0-9a-f]*$/i.test(parts[2]);
+  if (!isEncryptedPayload) return cipherPayload;
 
   const [ivHex, authTagHex, encryptedHex] = parts;
   const decipher = crypto.createDecipheriv(ALGORITHM, getKey(), Buffer.from(ivHex, 'hex'));
