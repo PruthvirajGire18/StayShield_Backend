@@ -35,6 +35,10 @@ const ClaimSchema = new mongoose.Schema(
     adjusterNotes: { type: String },
     reviewedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
     reviewedAt: { type: Date },
+    payoutReferenceId: { type: String, trim: true },
+    payoutMethodSnapshot: { type: String, trim: true },
+    paidBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+    paidAt: { type: Date },
   },
   { timestamps: true }
 );

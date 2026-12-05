@@ -1,3 +1,4 @@
+const mongoose = require('mongoose');
 const AuditLog = require('../models/AuditLog');
 const { logAdminAction } = require('../utils/auditLogger');
 const User = require('../models/User.model');
@@ -5,7 +6,6 @@ const Property = require('../models/Property.model');
 const { Policy } = require('../models/Policy.model');
 const Claim = require('../models/Claim.model');
 const iCalSyncService = require('../services/iCalSyncService');
-
 
 // @desc    Get platform-wide KPI stats & all users (Super Admin)
 // @route   GET /api/v1/admin/overview
@@ -45,7 +45,11 @@ const getAdminOverview = async (req, res) => {
 // @route   PATCH /api/v1/admin/users/:id/role
 const updateUserRole = async (req, res) => {
   try {
-    const { role } = req.body;
+    if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+      return res.status(400).json({ success: false, message: 'Invalid user ID' });
+    }
+
+    const { role } = req.body || {};
     if (!['host', 'adjuster', 'super_admin'].includes(role)) {
       return res.status(400).json({ success: false, message: 'Invalid role' });
     }
@@ -90,7 +94,7 @@ const getAllProperties = async (req, res) => {
   try {
     const properties = await Property.find()
       .populate('hostId', 'fullName email')
-      .select('-calendarFeeds.icalUrlEncrypted')
+      .select('-calendarFeeds.icalUrlEncrypted -calendarFeeds.icalUrlHash')
       .sort({ createdAt: -1 });
 
     return res.status(200).json({ success: true, data: properties });
@@ -103,8 +107,16 @@ const getAllProperties = async (req, res) => {
 // @route   PATCH /api/v1/admin/properties/:id
 const manageProperty = async (req, res) => {
   try {
-    const { status, triggerSync } = req.body;
+    if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+      return res.status(400).json({ success: false, message: 'Invalid property ID' });
+    }
+
+    const { status, triggerSync } = req.body || {};
     const validStatuses = ['Draft', 'Active_Monitoring', 'Paused', 'Archived'];
+
+    if (!status && !triggerSync) {
+      return res.status(400).json({ success: false, message: 'Provide a status update or triggerSync action' });
+    }
 
     const property = await Property.findById(req.params.id);
     if (!property) {
@@ -126,6 +138,12 @@ const manageProperty = async (req, res) => {
     }
 
     if (triggerSync) {
+      if (property.status === 'Archived') {
+        return res.status(400).json({ success: false, message: 'Cannot sync an archived property' });
+      }
+      if (property.calendarFeeds.length === 0) {
+        return res.status(400).json({ success: false, message: 'Connect a calendar feed before triggering sync' });
+      }
       await iCalSyncService.syncProperty(property._id);
     }
 
@@ -155,7 +173,7 @@ const manageProperty = async (req, res) => {
 
     const updated = await Property.findById(property._id)
       .populate('hostId', 'fullName email')
-      .select('-calendarFeeds.icalUrlEncrypted');
+      .select('-calendarFeeds.icalUrlEncrypted -calendarFeeds.icalUrlHash');
 
     return res.status(200).json({
       success: true,

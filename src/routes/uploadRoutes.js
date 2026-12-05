@@ -13,7 +13,9 @@ const upload = multer({
     if (allowed.includes(file.mimetype)) {
       cb(null, true);
     } else {
-      cb(new Error('Only JPG, PNG, WEBP images and PDF invoices are allowed'), false);
+      const err = new Error('Only JPG, PNG, WEBP images and PDF invoices are allowed');
+      err.statusCode = 400;
+      cb(err, false);
     }
   },
 });

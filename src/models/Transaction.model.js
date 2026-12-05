@@ -12,6 +12,7 @@ const TransactionSchema = new mongoose.Schema(
     razorpayOrderId: { type: String, immutable: true },
     razorpayPaymentId: { type: String },
     razorpaySignature: { type: String, select: false },
+    payoutReferenceId: { type: String, trim: true },
     description: { type: String, required: true, immutable: true },
   },
   { timestamps: true }

@@ -4,13 +4,17 @@ const ALGORITHM = 'aes-256-gcm';
 
 function getKey() {
   const hexKey = process.env.ENCRYPTION_KEY;
-  if (!hexKey || hexKey.length !== 64) {
+  if (!hexKey || !/^[0-9a-f]{64}$/i.test(hexKey)) {
     throw new Error('ENCRYPTION_KEY must be a 64-character hex string (32 bytes)');
   }
   return Buffer.from(hexKey, 'hex');
 }
 
 function encryptUrl(plainUrl) {
+  if (typeof plainUrl !== 'string' || !plainUrl.trim()) {
+    throw new Error('A valid URL string is required for encryption');
+  }
+
   const iv = crypto.randomBytes(12);
   const cipher = crypto.createCipheriv(ALGORITHM, getKey(), iv);
 
@@ -22,6 +26,8 @@ function encryptUrl(plainUrl) {
 }
 
 function decryptUrl(cipherPayload) {
+  if (typeof cipherPayload !== 'string') return '';
+
   const parts = cipherPayload.split(':');
   const isEncryptedPayload =
     parts.length === 3 &&
@@ -39,4 +45,9 @@ function decryptUrl(cipherPayload) {
   return decrypted;
 }
 
-module.exports = { encryptUrl, decryptUrl };
+module.exports = {
+  encryptUrl,
+  decryptUrl,
+  encryptText: encryptUrl,
+  decryptText: decryptUrl,
+};

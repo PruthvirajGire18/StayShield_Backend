@@ -1,3 +1,4 @@
+const mongoose = require('mongoose');
 const PDFDocument = require('pdfkit');
 const { Policy, CalendarEvent } = require('../models/Policy.model');
 
@@ -7,7 +8,12 @@ const getPolicies = async (req, res) => {
   try {
     const filter = { hostId: req.user._id };
     if (req.query.status) filter.status = req.query.status;
-    if (req.query.propertyId) filter.propertyId = req.query.propertyId;
+    if (req.query.propertyId) {
+      if (!mongoose.Types.ObjectId.isValid(req.query.propertyId)) {
+        return res.status(400).json({ success: false, message: 'Invalid propertyId filter' });
+      }
+      filter.propertyId = req.query.propertyId;
+    }
 
     const policies = await Policy.find(filter)
       .populate('propertyId', 'title address.city coverageTier')
@@ -17,12 +23,12 @@ const getPolicies = async (req, res) => {
     const scheduledPolicies = policies.filter((p) => p.status === 'Scheduled');
 
     const totalInsuredNights = policies.reduce(
-      (sum, p) => (p.status !== 'Void' && p.status !== 'Lapsed_Unpaid' ? sum + p.totalNights : sum),
+      (sum, p) => (p.status !== 'Void' && p.status !== 'Lapsed_Unpaid' ? sum + (p.totalNights || 0) : sum),
       0
     );
 
     const totalPremium = policies.reduce(
-      (sum, p) => (p.status !== 'Void' && p.status !== 'Lapsed_Unpaid' ? sum + p.totalPremium : sum),
+      (sum, p) => (p.status !== 'Void' && p.status !== 'Lapsed_Unpaid' ? sum + (p.totalPremium || 0) : sum),
       0
     );
 
@@ -47,6 +53,10 @@ const getPolicies = async (req, res) => {
 // @route   GET /api/v1/policies/:id
 const getPolicyById = async (req, res) => {
   try {
+    if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+      return res.status(400).json({ success: false, message: 'Invalid policy ID' });
+    }
+
     const policy = await Policy.findOne({ _id: req.params.id, hostId: req.user._id }).populate(
       'propertyId',
       'title address propertyType'
@@ -92,6 +102,10 @@ const getCalendarTimeline = async (req, res) => {
 // @route   GET /api/v1/policies/:id/certificate
 const downloadCertificate = async (req, res) => {
   try {
+    if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+      return res.status(400).json({ success: false, message: 'Invalid policy ID' });
+    }
+
     const policy = await Policy.findOne({ _id: req.params.id, hostId: req.user._id })
       .populate('propertyId', 'title address propertyType')
       .populate('hostId', 'fullName email');
@@ -101,6 +115,15 @@ const downloadCertificate = async (req, res) => {
     }
 
     const doc = new PDFDocument({ margin: 50 });
+
+    doc.on('error', (streamError) => {
+      console.error('PDF generation stream error:', streamError);
+      if (!res.headersSent) {
+        res.status(500).json({ success: false, message: 'Failed to generate certificate PDF' });
+      } else {
+        res.end();
+      }
+    });
 
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Disposition', `attachment; filename=${policy.policyNumber}_Certificate.pdf`);
@@ -113,7 +136,7 @@ const downloadCertificate = async (req, res) => {
 
     // Policy Status & Number
     doc.fillColor('#0F172A').fontSize(14).font('Helvetica-Bold').text(`Policy Number: ${policy.policyNumber}`, 50, 125);
-    doc.fontSize(11).font('Helvetica').fillColor('#059669').text(`Status: ${policy.status.toUpperCase()}`, 50, 145);
+    doc.fontSize(11).font('Helvetica').fillColor('#059669').text(`Status: ${String(policy.status || '').toUpperCase()}`, 50, 145);
 
     // Divider
     doc.moveTo(50, 170).lineTo(562, 170).strokeColor('#CBD5E1').stroke();
@@ -136,11 +159,11 @@ const downloadCertificate = async (req, res) => {
     doc.text(`Check-Out Date: ${new Date(policy.checkOutDate).toDateString()} (11:00 Local)`, 50, 325);
     doc.text(`Total Covered Nights: ${policy.totalNights} Nights`, 50, 343);
     doc.text(`Coverage Tier: ${policy.coverageTier}`, 50, 361);
-    doc.text(`Maximum Property Damage Limit: Rs. ${policy.coverageLimit.toLocaleString('en-IN')}`, 50, 379);
-    doc.text(`Guest Bodily Injury Liability: Rs. ${policy.liabilityLimit.toLocaleString('en-IN')}`, 50, 397);
-    doc.text(`Per-Claim Deductible: Rs. ${policy.deductibleAmount.toLocaleString('en-IN')}`, 50, 415);
+    doc.text(`Maximum Property Damage Limit: Rs. ${Number(policy.coverageLimit || 0).toLocaleString('en-IN')}`, 50, 379);
+    doc.text(`Guest Bodily Injury Liability: Rs. ${Number(policy.liabilityLimit || 0).toLocaleString('en-IN')}`, 50, 397);
+    doc.text(`Per-Claim Deductible: Rs. ${Number(policy.deductibleAmount || 0).toLocaleString('en-IN')}`, 50, 415);
     doc.font('Helvetica-Bold').fillColor('#0F172A').text(
-      `Total Paid Premium: Rs. ${policy.totalPremium.toLocaleString('en-IN')}`,
+      `Total Paid Premium: Rs. ${Number(policy.totalPremium || 0).toLocaleString('en-IN')}`,
       50,
       440
     );
@@ -156,7 +179,10 @@ const downloadCertificate = async (req, res) => {
 
     doc.end();
   } catch (error) {
-    return res.status(500).json({ success: false, message: error.message });
+    if (!res.headersSent) {
+      return res.status(500).json({ success: false, message: error.message });
+    }
+    return res.end();
   }
 };
 

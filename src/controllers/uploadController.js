@@ -9,14 +9,25 @@ const uploadFiles = async (req, res) => {
       return res.status(400).json({ success: false, message: 'No files provided' });
     }
 
+    if (
+      !process.env.CLOUDINARY_CLOUD_NAME?.trim() ||
+      !process.env.CLOUDINARY_API_KEY?.trim() ||
+      !process.env.CLOUDINARY_API_SECRET?.trim()
+    ) {
+      return res.status(500).json({
+        success: false,
+        message: 'Cloudinary upload service is not configured',
+      });
+    }
+
     const cloudinary = getCloudinary();
 
     const uploadToCloudinary = (file) => {
       return new Promise((resolve, reject) => {
         const isPdf = file.mimetype === 'application/pdf';
-        const cleanName = file.originalname
+        const cleanName = (file.originalname || 'file')
           .replace(/\.[^/.]+$/, '')
-          .replace(/[^a-zA-Z0-9_-]/g, '_');
+          .replace(/[^a-zA-Z0-9_-]/g, '_') || 'upload';
 
         const stream = cloudinary.uploader.upload_stream(
           {

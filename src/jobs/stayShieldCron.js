@@ -4,11 +4,13 @@ const { Policy } = require('../models/Policy.model');
 const Transaction = require('../models/Transaction.model');
 const iCalSyncService = require('../services/iCalSyncService');
 
+let isCronRunning = false;
+
 const runPolicyLifecycleTransitions = async () => {
   const now = new Date();
-
-  // 1. Scheduled -> Active (checkInDate aa gayi hai, checkOutDate abhi baki hai)
   const paidPolicyIds = await Transaction.distinct('policyId', { type: 'CHARGE', status: 'Success' });
+
+  // 1. Paid Scheduled -> Active (stay is currently in progress)
   const activated = await Policy.updateMany(
     {
       status: 'Scheduled',
@@ -16,10 +18,30 @@ const runPolicyLifecycleTransitions = async () => {
       checkInDate: { $lte: now },
       checkOutDate: { $gt: now },
     },
-    { $set: { status: 'Active' } }
+    { $set: { status: 'Active', activatedAt: now } }
   );
 
-  // 2. Active -> Completed (checkOutDate guzar chuki hai)
+  // 2. Paid Scheduled -> Completed (stay ended before cron transitioned it to Active)
+  const completedFromScheduled = await Policy.updateMany(
+    {
+      status: 'Scheduled',
+      _id: { $in: paidPolicyIds },
+      checkOutDate: { $lte: now },
+    },
+    { $set: { status: 'Completed', activatedAt: now } }
+  );
+
+  // 3. Unpaid Scheduled -> Lapsed_Unpaid (checkout passed without successful charge)
+  const lapsed = await Policy.updateMany(
+    {
+      status: 'Scheduled',
+      _id: { $nin: paidPolicyIds },
+      checkOutDate: { $lte: now },
+    },
+    { $set: { status: 'Lapsed_Unpaid' } }
+  );
+
+  // 4. Active -> Completed (checkOutDate guzar chuki hai)
   const completed = await Policy.updateMany(
     {
       status: 'Active',
@@ -29,7 +51,9 @@ const runPolicyLifecycleTransitions = async () => {
   );
 
   console.log(
-    `[CRON] Policy Transitions -> Activated: ${activated.modifiedCount}, Completed: ${completed.modifiedCount}`
+    `[CRON] Policy Transitions -> Activated: ${activated.modifiedCount}, Completed: ${
+      completed.modifiedCount + completedFromScheduled.modifiedCount
+    }, Lapsed: ${lapsed.modifiedCount}`
   );
 };
 
@@ -39,8 +63,6 @@ const runAutoIcalSync = async () => {
 
   for (const property of activeProperties) {
     try {
-      // The sync service decrypts and parses each encrypted calendar feed, then
-      // updates its health fields and reconciles reservations into policies.
       await iCalSyncService.syncProperty(property._id);
       syncedCount++;
     } catch (err) {
@@ -53,6 +75,12 @@ const runAutoIcalSync = async () => {
 
 const startStayShieldCron = () => {
   cron.schedule('0 * * * *', async () => {
+    if (isCronRunning) {
+      console.log('[CRON] Previous StayShield run still in progress, skipping tick.');
+      return;
+    }
+
+    isCronRunning = true;
     console.log('[CRON] Running hourly StayShield automation...');
     try {
       await runAutoIcalSync();
@@ -64,6 +92,8 @@ const startStayShieldCron = () => {
       await runPolicyLifecycleTransitions();
     } catch (error) {
       console.error('[CRON] Policy lifecycle error:', error);
+    } finally {
+      isCronRunning = false;
     }
   });
 
